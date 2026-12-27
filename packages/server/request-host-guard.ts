@@ -7,7 +7,7 @@
  */
 
 import os from "node:os";
-import { loadConfig, resolvePublicUrl, resolveUrlHost } from "@plannotator/shared/config";
+import { loadConfig, resolveInboxPublicUrl, resolvePublicUrl, resolveUrlHost } from "@plannotator/shared/config";
 import {
   ALLOWED_HOSTS_ENV,
   forwardedPortHostPatterns,
@@ -49,6 +49,9 @@ function remoteExtraHosts(): string[] {
     // A reverse proxy in front of PLANNOTATOR_PUBLIC_URL may forward the browser's Host.
     const publicUrl = resolvePublicUrl(config);
     if (publicUrl) hosts.push(new URL(publicUrl).hostname);
+    // In LAN-listen mode the Inbox's configured public URL host is its own name (behind a reverse proxy).
+    const inboxPublicUrl = resolveInboxPublicUrl(config);
+    if (inboxPublicUrl) hosts.push(new URL(inboxPublicUrl).hostname);
   } catch {
     // A broken config never widens the allowlist.
   }
@@ -65,8 +68,11 @@ export interface RequestHostGuard {
  * `localOnly` (the Inbox, which always binds loopback and ignores
  * PLANNOTATOR_REMOTE) applies the local-mode rule whatever the environment.
  */
-export function createRequestHostGuard(options: { localOnly?: boolean } = {}): RequestHostGuard {
-  const remote = options.localOnly ? false : isRemoteSession();
+export function createRequestHostGuard(options: { localOnly?: boolean; lan?: boolean } = {}): RequestHostGuard {
+  // `lan`: the Inbox is explicitly listening beyond loopback (inboxListen): answer to IP literals and
+  // the configured LAN/public hostnames the same way remote mode does. `localOnly` still refuses
+  // PLANNOTATOR_REMOTE from widening anything unless the Inbox itself asked for LAN listening.
+  const remote = options.lan ? true : options.localOnly ? false : isRemoteSession();
   const allowed = parseAllowedHosts(process.env[ALLOWED_HOSTS_ENV]);
   // A browser IDE's port proxy (code-server, Coder) forwards its own Host.
   const portHostPatterns = forwardedPortHostPatterns(process.env.VSCODE_PROXY_URI);

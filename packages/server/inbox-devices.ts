@@ -877,6 +877,8 @@ export interface InboxDevicesContext {
   serverSession: string;
   /** This run's loopback port. */
   port: () => number;
+  /** The host:port this Inbox's door answers on over the LAN (when bound beyond loopback), or null. */
+  lanAddress?: () => string | null;
   registry: () => InboxRegistryEntry;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   /** The server's own `fetch`: the door hands each allowed request to it on loopback, saying which device asked. */
@@ -2552,6 +2554,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
       return found.deviceId ?? null;
     },
     tailnetAddress: () => tailnet.address,
+    lanAddress: () => context.lanAddress?.() ?? null,
     /** `tailscale status --json`, without blocking (the same reader as the door's own looks): this computer and its tailnet's. */
     tailnetStatus: () => readTailscale(["status", "--json"], TAILSCALE_CLI_TIMEOUT_MS),
     /** Why the door is not published, while it should be (a port held, Tailscale stopped), in the window's words. */

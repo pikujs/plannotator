@@ -990,6 +990,22 @@ export interface PlannotatorConfig {
    * PLANNOTATOR_INBOX_PORT wins over this key. Default: unset (the port the Inbox last wanted, else a free one).
    */
   inboxPort?: number;
+  /**
+   * The address the Plannotator Inbox listens on. Default `127.0.0.1` (loopback only).
+   * Set `0.0.0.0` (all interfaces) or a LAN address (for example `192.168.88.4`) to serve the
+   * window, `/mcp` and the device door on the LAN too. In LAN mode the Inbox is reachable by
+   * anything on that network: treat it as trusted. PLANNOTATOR_INBOX_LISTEN wins over this key.
+   * Read once when the Inbox starts.
+   */
+  inboxListen?: string;
+  /**
+   * The host (not a URL, no port) this Inbox advertises to linked machines over the LAN, e.g.
+   * `192.168.88.4`. Default: the bound address when `inboxListen` is a specific address, else
+   * the first private IPv4 address of this computer. The Inbox port is appended. LAN linking is
+   * only offered while `inboxListen` is not a loopback address. PLANNOTATOR_INBOX_LAN_ADDRESS
+   * wins over this key. Read once when the Inbox starts.
+   */
+  inboxLanAddress?: string;
   inboxCloudflareAccess?: {
     on?: boolean;
     host?: string;
@@ -3075,6 +3091,71 @@ export function resolveInboxPort(config: PlannotatorConfig, env: NodeJS.ProcessE
   if (!warnedInvalidInboxPorts.has(text)) {
     warnedInvalidInboxPorts.add(text);
     process.stderr.write(`[plannotator] Warning: Inbox port ${JSON.stringify(text)} is not used: ${why}. The Inbox keeps the port it last used, else a free one.\n`);
+  }
+  return undefined;
+}
+
+/** Whether an Inbox listen address is loopback-only (the default, safe mode). */
+export function isLoopbackInboxListen(host: string): boolean {
+  const h = host.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (h === "localhost" || h === "::1") return true;
+  const v4 = /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  return !!v4 && v4.slice(1).every((octet) => Number(octet) <= 255);
+}
+
+const warnedInvalidInboxListens = new Set<string>();
+const warnedInvalidInboxLanAddresses = new Set<string>();
+function isIpv4Literal(text: string): boolean {
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(text);
+  return !!match && match.slice(1).every((octet) => Number(octet) <= 255);
+}
+
+function isValidListenHost(text: string): boolean {
+  const host = text.trim().replace(/^\[|\]$/g, "");
+  if (host.toLowerCase() === "localhost" || isIpv4Literal(host)) return true;
+  return host.includes(":") && /^[0-9a-f:.]+$/i.test(host);
+}
+
+function isValidLanHost(text: string): boolean {
+  const host = text.trim();
+  if (!host || /\s/.test(host) || /[/?#@]/.test(host)) return false;
+  return isValidListenHost(host) || /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/i.test(host);
+}
+
+/**
+ * The address the Inbox listens on: PLANNOTATOR_INBOX_LISTEN, else config.inboxListen, else
+ * `127.0.0.1`. Only a hostname (`localhost`) or an IPv4/IPv6 literal is accepted; anything else
+ * warns once and counts as unset. Read once when the Inbox starts.
+ */
+export function resolveInboxListen(config: PlannotatorConfig, env: NodeJS.ProcessEnv = process.env): string {
+  const raw = env.PLANNOTATOR_INBOX_LISTEN !== undefined ? env.PLANNOTATOR_INBOX_LISTEN : config.inboxListen;
+  if (raw === undefined) return "127.0.0.1";
+  const text = String(raw).trim();
+  if (!text) return "127.0.0.1";
+  if (isValidListenHost(text)) return text.replace(/^\[|\]$/g, "");
+  const key = text.slice(0, 80);
+  if (!warnedInvalidInboxListens.has(key)) {
+    warnedInvalidInboxListens.add(key);
+    process.stderr.write(`[plannotator] Warning: Inbox listen address ${JSON.stringify(key)} is not used: expected an IPv4/IPv6 address or localhost. Listening on 127.0.0.1.\n`);
+  }
+  return "127.0.0.1";
+}
+
+/**
+ * The host this Inbox advertises for LAN links: PLANNOTATOR_INBOX_LAN_ADDRESS, else
+ * config.inboxLanAddress, else undefined (the server derives one from its listen address or
+ * network interfaces). A bare host only: no scheme, port, path or whitespace.
+ */
+export function resolveInboxLanAddress(config: PlannotatorConfig, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const raw = env.PLANNOTATOR_INBOX_LAN_ADDRESS !== undefined ? env.PLANNOTATOR_INBOX_LAN_ADDRESS : config.inboxLanAddress;
+  if (raw === undefined) return undefined;
+  const text = String(raw).trim();
+  if (!text) return undefined;
+  if (isValidLanHost(text)) return text.replace(/^\[|\]$/g, "");
+  const key = text.slice(0, 80);
+  if (!warnedInvalidInboxLanAddresses.has(key)) {
+    warnedInvalidInboxLanAddresses.add(key);
+    process.stderr.write(`[plannotator] Warning: Inbox LAN address ${JSON.stringify(key)} is not used: expected a bare host (for example 192.168.88.4).\n`);
   }
   return undefined;
 }

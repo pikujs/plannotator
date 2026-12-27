@@ -89,7 +89,9 @@ describe("machines.json", () => {
 describe("the pairing link", () => {
   test("a link code is read for its id, name, tailnet address, secret and digits; anything else is not one", () => {
     const offer = parseLinkOffer(`plannotator://link?v=1&id=${OTHER}&name=Mac%20mini&tailnet=mini.tail1234.ts.net%3A8443&secret=s3cr3t&code=123456`);
-    expect(offer).toEqual({ id: OTHER, name: "Mac mini", tailnet: "mini.tail1234.ts.net:8443", secret: "s3cr3t", code: "123456" });
+    expect(offer).toEqual({ id: OTHER, name: "Mac mini", tailnet: "mini.tail1234.ts.net:8443", lan: null, secret: "s3cr3t", code: "123456" });
+    const lanOffer = parseLinkOffer(`plannotator://link?v=1&id=${OTHER}&name=Mac%20mini&lan=192.168.88.4%3A19433&secret=s3cr3t&code=123456`);
+    expect(lanOffer).toEqual({ id: OTHER, name: "Mac mini", tailnet: null, lan: "192.168.88.4:19433", secret: "s3cr3t", code: "123456" });
     expect(parseLinkOffer("plannotator://pair?v=1&secret=x")).toBeNull();
     expect(parseLinkOffer("plannotator://link?v=2&secret=x")).toBeNull();
     expect(parseLinkOffer("https://example.com/link?v=1")).toBeNull();

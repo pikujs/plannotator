@@ -165,6 +165,9 @@ import {
   resolveInboxPhones,
   resolveInboxPort,
   resolveInboxPublicUrl,
+  resolveInboxListen,
+  resolveInboxLanAddress,
+  isLoopbackInboxListen,
   resolveInboxTool,
   saveConfig,
   loadConfigOrNull,
@@ -184,6 +187,7 @@ import { isLoopbackHostHeader, isLoopbackForwardedFor } from "@plannotator/share
 import { encodeAppHtml, negotiateAppHtmlEncoding, prepareAppHtml } from "@plannotator/shared/app-html";
 import { openPackedApp, packedAppResponse, PACKED_ASSET_ROUTE_PREFIX, PACKED_ASSETS_MARKER } from "@plannotator/shared/packed-app";
 import { encodeInboxResponse } from "./inbox-encoding";
+import { lanAddress as pickLanAddress } from "./inbox-lan";
 import type { InboxSearchIndex, InboxSearchIndexOptions } from "@plannotator/shared/inbox/search";
 import { DecisionDataAborted, decisionDataCsv, decisionDataSummary, readDecisionLines } from "@plannotator/shared/inbox/decision-data";
 import { createInboxSearchRoutes, INBOX_SEARCH_RECENT_PATH, recentSearchesQuotedReader } from "./inbox-search";
@@ -1575,10 +1579,10 @@ function tokensEqual(a: string, b: string): boolean {
 /** The project root for a path an agent named (the rules: packages/server/inbox-project-root.ts). */
 export { resolveInboxProjectRoot } from "./inbox-project-root";
 
-/** The first of `ports` that is free (the port the Inbox wants, then the last run's), else a random one. */
-function startOnLoopback(fetch: Parameters<typeof Bun.serve>[0]["fetch"], ports: readonly (number | null | undefined)[]): ReturnType<typeof Bun.serve> {
+/** The first of `ports` that is free on `hostname` (default loopback), else a random one. */
+function startOnAddress(fetch: Parameters<typeof Bun.serve>[0]["fetch"], ports: readonly (number | null | undefined)[], hostname: string = LOOPBACK): ReturnType<typeof Bun.serve> {
   const serve = (port: number) =>
-    Bun.serve(withPlannotatorServerHeader({ hostname: LOOPBACK, port, idleTimeout: 0, maxRequestBodySize: INBOX_MAX_REQUEST_BYTES, fetch }) as Parameters<typeof Bun.serve>[0]);
+    Bun.serve(withPlannotatorServerHeader({ hostname, port, idleTimeout: 0, maxRequestBodySize: INBOX_MAX_REQUEST_BYTES, fetch }) as Parameters<typeof Bun.serve>[0]);
   // Never remote mode's port, and never one the device door may take (8443 to 8450):
   // the window's tailnet mapping uses the Inbox's own port, so the two never meet.
   const forbidden = (port: number) => port === INBOX_FORBIDDEN_PORT || isDoorTailnetPort(port);
@@ -1779,13 +1783,26 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // Read once per start, as the phones: a change applies at the next Restart.
   const framingConfig = loadConfig();
   const frameAncestors = resolveInboxFrameAncestors(options.frameAncestors !== undefined ? options.frameAncestors : framingConfig.inboxFrameAncestors, (line) => process.stderr.write(line), framingConfig.inboxFrameAncestorsRemote);
-  const hostGuard = createRequestHostGuard({ localOnly: true });
+  // Bind address: loopback by default; `0.0.0.0` (or a LAN address) is an explicit trusted-LAN opt-in.
+  const listenConfig = loadConfig();
+  const inboxListen = resolveInboxListen(listenConfig);
+  const lanMode = !isLoopbackInboxListen(inboxListen);
+  const configuredLanAddress = resolveInboxLanAddress(listenConfig);
+  const hostGuard = createRequestHostGuard({ localOnly: true, lan: lanMode });
   const previous = readInboxRegistry(dataDir);
   // The store is open, so the folder exists: its identity, and the earlier runs of this same folder (registry.ts).
   const home = inboxHome(dataDir);
   const follows = inboxSessionLineage(previous, home);
   let port = 0;
   let baseUrl = "";
+  /** This Inbox's LAN door (`host:port`), advertised only while listening beyond loopback. */
+  const lanDoorAddress = (): string | null => {
+    if (!lanMode) return null;
+    const host = configuredLanAddress ?? (inboxListen === "0.0.0.0" || inboxListen === "::" ? pickLanAddress() : inboxListen);
+    if (!host) return null;
+    const urlHost = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+    return `${urlHost}:${port}`;
+  };
   // Over your tailnet (packages/server/inbox-tailscale.ts), made once the port is known.
   let tailscale: InboxTailscale;
   // The links agents are handed: the address the person set, else the tailnet's while it serves, else baseUrl
@@ -10385,7 +10402,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (path === INBOX_AGENT_DOOR_PATH) {
       if (via === "tailnet") return localOnly();
       const forwarded = req.headers.get("x-forwarded-for");
-      if (!isLoopbackHostHeader(req.headers.get("host"), port) || (forwarded !== null && !isLoopbackForwardedFor(forwarded)) || req.headers.has("forwarded")) {
+      if (!lanMode && (!isLoopbackHostHeader(req.headers.get("host"), port) || (forwarded !== null && !isLoopbackForwardedFor(forwarded)) || req.headers.has("forwarded"))) {
         return json({ error: "The agent door answers only this machine.", code: "forbidden_host" }, 403);
       }
       if (origin !== null) return json({ error: "Browser requests are not accepted here.", code: "origin_not_allowed" }, 403);
@@ -10397,7 +10414,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // and never a non-loopback Host (PLANNOTATOR_ALLOWED_HOSTS cannot widen it).
       if (via === "tailnet") return localOnly();
       const host = req.headers.get("host");
-      if (host !== null && !isLoopbackHostHeader(host, port)) {
+      if (!lanMode && host !== null && !isLoopbackHostHeader(host, port)) {
         return json({ error: "/mcp answers only this machine.", code: "forbidden_host" }, 403);
       }
       if (origin !== null) {
@@ -10444,7 +10461,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // A tailnet peer can claim a loopback Host (serve passes it through, and
       // the tailnet HTTPS port is this port), so the listener decides.
       if (via === "tailnet") return localOnly();
-      if (!isLoopbackHostHeader(req.headers.get("host"), port)) {
+      if (!lanMode && !isLoopbackHostHeader(req.headers.get("host"), port)) {
         return json({ error: "Connection routes answer only this machine.", code: "forbidden_host" }, 403);
       }
       if (origin !== null) return json({ error: "Browser requests are not accepted here.", code: "origin_not_allowed" }, 403);
@@ -13719,7 +13736,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const forwardedFor = req.headers.get("x-forwarded-for");
     const hasExternalForwardedFor = forwardedFor !== null && !isLoopbackForwardedFor(forwardedFor);
 
-    if (hasTailscaleHeader || hasExternalForwardedFor) {
+    if (hasTailscaleHeader || (!lanMode && hasExternalForwardedFor)) {
       tailscale.noteServedRequest();
       return Promise.resolve(localOnly());
     }
@@ -13748,7 +13765,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   });
   // The port the person set, else the one the runs before wanted (a run that found it busy kept it as `home_port`).
   const homePort = resolveInboxPort(loadConfig()) ?? previous?.home_port ?? previous?.port;
-  server = startOnLoopback(loopbackFetch, [homePort, previous?.port]);
+  server = startOnAddress(loopbackFetch, [homePort, previous?.port], inboxListen);
   port = server.port as number;
   portChanged = !!previous?.port && port !== previous.port;
   baseUrl = inboxCanonicalBaseUrl(port);
@@ -13826,6 +13843,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       planUsage: { antigravity: () => antigravityUsage.read(), opencode: () => openCodeUsage.read(), codex: readCodexUsage, useCodexReset: resetCodexUsage },
       port: () => port,
       registry: () => registry,
+      lanAddress: () => lanDoorAddress(),
       readBody,
       // Only the door calls this, after the device's token: its requests may answer a permission prompt.
       dispatch: (req, from) => {

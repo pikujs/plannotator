@@ -39,11 +39,14 @@ export const INBOX_LINK_USAGE = [
   "  plannotator inbox link <code> [--address <host:port>] [--back <host:port>] [--one-way]",
   "                                  Link with the machine that printed <code>: each",
   "                                  Inbox then shows both machines' threads. --address",
-  "                                  overrides the code's address (another Inbox on this",
-  "                                  computer: localhost:<its port>); --back is how that",
-  "                                  machine reaches this one (default: this Inbox's",
-  "                                  tailnet door, published now when it is not yet, or",
-  "                                  this Inbox's own port for one on this computer);",
+  "                                  overrides the code's address (an Inbox on this",
+  "                                  computer: localhost:<its port>; or a LAN address",
+  "                                  such as 192.168.88.4:19433 when both Inboxes listen",
+  "                                  on the LAN); --back is how that machine reaches this",
+  "                                  one (default: this Inbox's LAN address when it",
+  "                                  listens beyond loopback, else its tailnet door,",
+  "                                  published now when it is not yet, or this Inbox's",
+  "                                  own port for one on this computer);",
   "                                  --one-way links this side only. WSL 2 cannot reach",
   "                                  Windows' localhost: link from Windows to the Inbox",
   "                                  in WSL; it is one way (Windows shows both).",
@@ -133,7 +136,7 @@ export async function runInboxLinkCommand(args: readonly string[], ensureRunning
       const answer = await control(entry, "POST", "/offer", { tailscale });
       if (answer.status !== 201) return fail(answer.body.error ?? `The Inbox answered ${answer.status}.`);
       if (answer.body.tailnet_error) process.stderr.write(`${answer.body.tailnet_error}\n`);
-      if (!answer.body.tailnet) {
+      if (!answer.body.tailnet && !answer.body.lan) {
         process.stderr.write(
           tailscale
             ? "This code carries no tailnet address: this Inbox could not publish its door on your tailnet (the reason is above). Fix that and run this again.\n"

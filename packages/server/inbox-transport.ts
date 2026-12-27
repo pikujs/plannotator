@@ -12,9 +12,10 @@
  */
 
 import { tailnetTransport, checkTailnetAddress, type AddressSource } from "./inbox-transport-tailnet";
+import { lanTransport, checkLanAddress } from "./inbox-transport-lan";
 
 /** How a link reaches its machine, as `machines.json` keeps it. */
-export type InboxTransportSpec = { kind: "tailnet"; url: string };
+export type InboxTransportSpec = { kind: "tailnet"; url: string } | { kind: "lan"; url: string };
 
 export interface InboxDoorRequest {
   method: "GET" | "POST";
@@ -38,6 +39,8 @@ export function openTransport(spec: InboxTransportSpec): InboxPeerTransport {
   switch (spec.kind) {
     case "tailnet":
       return tailnetTransport(spec);
+    case "lan":
+      return lanTransport(spec);
   }
 }
 
@@ -45,12 +48,18 @@ export function openTransport(spec: InboxTransportSpec): InboxPeerTransport {
  * A spec checked before a link is opened; null when it is not one. `source` as `checkTailnetAddress` takes it: this
  * Inbox's own `machines.json` is `kept`, so a link made on this computer to an Inbox on its loopback lasts a restart.
  */
-export function parseTransportSpec(value: unknown, source: AddressSource): InboxTransportSpec | null {
+export function parseTransportSpec(value: unknown, source: AddressSource, env: Record<string, string | undefined> = process.env): InboxTransportSpec | null {
   if (!value || typeof value !== "object") return null;
   const spec = value as Record<string, unknown>;
   if (spec.kind === "tailnet" && typeof spec.url === "string") {
     const url = checkTailnetAddress(spec.url, source);
     return url ? { kind: "tailnet", url } : null;
+  }
+  if (spec.kind === "lan" && typeof spec.url === "string") {
+    // A kept LAN link is checked the same way on every read; no source distinction
+    // is needed because LAN addresses are accepted only on a trusted LAN.
+    const url = checkLanAddress(spec.url, env);
+    return url ? { kind: "lan", url } : null;
   }
   return null;
 }

@@ -147,13 +147,16 @@ export interface InboxLinkOffer {
   name: string | null;
   /** The door's tailnet address (`host:port`), when the machine publishes one. */
   tailnet: string | null;
+  /** The door's LAN address (`host:port`), when the machine listens beyond loopback. */
+  lan: string | null;
   secret: string | null;
   code: string | null;
 }
 
-export function buildLinkOffer(offer: { id: string; name: string; tailnet: string | null; secret: string; code: string | null }): string {
+export function buildLinkOffer(offer: { id: string; name: string; tailnet: string | null; lan?: string | null; secret: string; code: string | null }): string {
   const params = [`v=1`, `id=${offer.id}`, `name=${encodeURIComponent(offer.name)}`];
   if (offer.tailnet) params.push(`tailnet=${encodeURIComponent(offer.tailnet)}`);
+  if (offer.lan) params.push(`lan=${encodeURIComponent(offer.lan)}`);
   // An introduction's code has no six digits (its secret only).
   params.push(`secret=${offer.secret}`, ...(offer.code ? [`code=${offer.code}`] : []));
   return `plannotator://link?${params.join("&")}`;
@@ -176,6 +179,7 @@ export function parseLinkOffer(text: string): InboxLinkOffer | null {
     id: isInboxId("ibx", id) ? id : null,
     name: checked && checked.ok ? checked.name : null,
     tailnet: url.searchParams.get("tailnet") || null,
+    lan: url.searchParams.get("lan") || null,
     secret: url.searchParams.get("secret") || null,
     code: url.searchParams.get("code") || null,
   };
