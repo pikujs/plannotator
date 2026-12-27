@@ -13742,7 +13742,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       tailscale.noteServedRequest();
       return Promise.resolve(localOnly());
     }
-    if (hasCfEdgeHeaders(req.headers)) return Promise.resolve(localOnly());
+    // In explicit LAN mode the Inbox sits behind a trusted LAN reverse proxy
+    // (server4 nginx + Authentik), which forwards the public site's Cloudflare
+    // edge headers; those are only evidence of accidental CF exposure on the
+    // default loopback listener.
+    if (!lanMode && hasCfEdgeHeaders(req.headers)) return Promise.resolve(localOnly());
     return served(req, "local");
   };
   // What the window's own port answers the browser: the same answers, JSON compressed (inbox-encoding.ts). The

@@ -21,7 +21,7 @@
         dontFixup = true;
         outputHashMode = "recursive";
         outputHashAlgo = "sha256";
-        outputHash = "sha256-yEuuNHA6jvVZL9PUytBDcYy97cgCmE7UR7hZ9I+w6pQ=";
+        outputHash = "sha256-UoOFF8sscKHvhO1oHGqiZMqgXm+1dU+FUNDPFnbeY3U=";
         buildPhase = ''
           runHook preBuild
           export HOME="$TMPDIR"

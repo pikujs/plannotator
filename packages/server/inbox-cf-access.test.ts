@@ -45,11 +45,11 @@ function freePort(): number {
   return port;
 }
 
-async function start(): Promise<{ inbox: InboxServer; door: string }> {
+async function start(extraConfig: Record<string, unknown> = {}): Promise<{ inbox: InboxServer; door: string }> {
   const port = freePort();
   writeFileSync(
     join(dataDir, "config.json"),
-    JSON.stringify({ inboxCloudflareAccess: { on: true, host: TEST_HOST, sessionHost: TEST_SESSION_HOST, team: TEST_TEAM, aud: TEST_AUD, allow: [TEST_OWNER], port } }),
+    JSON.stringify({ ...extraConfig, inboxCloudflareAccess: { on: true, host: TEST_HOST, sessionHost: TEST_SESSION_HOST, team: TEST_TEAM, aud: TEST_AUD, allow: [TEST_OWNER], port } }),
   );
   const inbox = await startInboxServer({
     dataDir,
@@ -114,6 +114,14 @@ describe("the Inbox through Cloudflare Access", () => {
       const tunneled = await fetch(`http://127.0.0.1:${inbox.port}/api/inbox/settings`, { headers: { [header]: "x" } });
       expect(tunneled.status).toBe(403);
     }
+  });
+
+  test("in explicit LAN mode, Cloudflare edge headers from the trusted reverse proxy do not refuse the window", async () => {
+    const { inbox } = await start({ inboxListen: "0.0.0.0" });
+    const proxied = await fetch(`http://127.0.0.1:${inbox.port}/api/inbox/settings`, {
+      headers: { "cf-connecting-ip": "203.0.113.9", "cf-ray": "test", "cf-visitor": '{"scheme":"https"}' },
+    });
+    expect(proxied.status).toBe(200);
   });
 
   test("a session is reached by its prefix with the door's secret and the public Host, and its page gets the base", async () => {
