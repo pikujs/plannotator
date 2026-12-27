@@ -16,24 +16,25 @@
         pname = "plannotator-bun-deps";
         inherit version;
         src = self;
-        nativeBuildInputs = [ pkgs.bun pkgs.cacert ];
+        nativeBuildInputs = [ pkgs.bun pkgs.nodejs pkgs.cacert ];
         dontConfigure = true;
-        dontBuild = true;
         dontFixup = true;
         outputHashMode = "recursive";
         outputHashAlgo = "sha256";
-        outputHash = lib.fakeHash;
+        outputHash = "sha256-yEuuNHA6jvVZL9PUytBDcYy97cgCmE7UR7hZ9I+w6pQ=";
         buildPhase = ''
           runHook preBuild
           export HOME="$TMPDIR"
           export BUN_INSTALL_CACHE_DIR="$TMPDIR/bun-cache"
-          bun install --frozen-lockfile --no-progress
+          bun install --frozen-lockfile --ignore-scripts --no-progress
           runHook postBuild
         '';
         installPhase = ''
           runHook preInstall
           mkdir -p "$out"
           cp -a . "$out/"
+          # flake.nix/lock name this hash; keeping them out makes the fixed-output hash stable across hash updates.
+          rm -f "$out/flake.nix" "$out/flake.lock"
           runHook postInstall
         '';
       };
@@ -55,7 +56,10 @@
             export BUN_INSTALL_CACHE_DIR="$TMPDIR/bun-cache"
             cp -a ${bunDeps}/. .
             chmod -R u+w .
+            patchShebangs --build .
             bun scripts/require-bun.ts
+            bun run postinstall
+            bun run build:review
             bun run build:hook
             bun build apps/hook/server/index.ts --compile \
               --no-compile-autoload-dotenv --no-compile-autoload-bunfig \
