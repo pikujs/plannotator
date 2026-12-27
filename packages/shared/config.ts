@@ -1006,6 +1006,21 @@ export interface PlannotatorConfig {
    * wins over this key. Read once when the Inbox starts.
    */
   inboxLanAddress?: string;
+  /**
+   * Shared secret for declarative machine links (config-driven fleet): when set, a peer may
+   * pair through the device door with `cluster_secret` equal to this value instead of a
+   * one-time offer code. Keep the config file 0600 (sops-managed); never logged. The env
+   * var PLANNOTATOR_INBOX_LINK_SECRET wins over this key. Read when the Inbox starts.
+   */
+  inboxLinkSecret?: string;
+  /**
+   * Declarative fleet links: a map of node name (`PLANNOTATOR_MACHINE_NAME` / computerName) to
+   * ordered addresses (`host:port`, LAN or tailnet). On start and on a slow timer each Inbox
+   * auto-links to every peer listed here (except its own name) using `inboxLinkSecret`, and
+   * updates stored aliases when the address list changes. The node's own entry lists its
+   * extra advertised aliases. PLANNOTATOR_MACHINE_NAME must match this map's own key.
+   */
+  inboxLinks?: Record<string, string[]>;
   inboxCloudflareAccess?: {
     on?: boolean;
     host?: string;
@@ -3158,6 +3173,33 @@ export function resolveInboxLanAddress(config: PlannotatorConfig, env: NodeJS.Pr
     process.stderr.write(`[plannotator] Warning: Inbox LAN address ${JSON.stringify(key)} is not used: expected a bare host (for example 192.168.88.4).\n`);
   }
   return undefined;
+}
+
+/** Shared secret for declarative machine links: env, else config `inboxLinkSecret`; empty = unset. */
+export function resolveInboxLinkSecret(config: PlannotatorConfig, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const envVal = env.PLANNOTATOR_INBOX_LINK_SECRET;
+  const raw = envVal !== undefined ? envVal : config.inboxLinkSecret;
+  if (typeof raw !== "string") return undefined;
+  const text = raw.trim();
+  return text || undefined;
+}
+
+/**
+ * Declarative fleet peer addresses from config `inboxLinks`: each node name to a non-empty
+ * list of bare addresses (`host:port`). Invalid entries are ignored (with one warning).
+ */
+export function resolveInboxLinks(config: PlannotatorConfig, env: NodeJS.ProcessEnv = process.env): Record<string, string[]> {
+  const raw = config.inboxLinks;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, string[]> = {};
+  for (const [name, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!name.trim() || !Array.isArray(value)) continue;
+    const addresses = value
+      .map((entry) => (typeof entry === "string" ? entry.trim() : ""))
+      .filter((entry) => !!entry);
+    if (addresses.length > 0) out[name.trim()] = addresses;
+  }
+  return out;
 }
 
 /** The longest address `resolveInboxPublicUrl` takes. */

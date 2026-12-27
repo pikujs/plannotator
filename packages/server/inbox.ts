@@ -167,6 +167,8 @@ import {
   resolveInboxPublicUrl,
   resolveInboxListen,
   resolveInboxLanAddress,
+  resolveInboxLinkSecret,
+  resolveInboxLinks,
   isLoopbackInboxListen,
   resolveInboxTool,
   saveConfig,
@@ -13844,6 +13846,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       port: () => port,
       registry: () => registry,
       lanAddress: () => lanDoorAddress(),
+      inboxLinkSecret: resolveInboxLinkSecret(listenConfig) ?? undefined,
       readBody,
       // Only the door calls this, after the device's token: its requests may answer a permission prompt.
       dispatch: (req, from) => {
@@ -13944,6 +13947,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       follows,
       computerName: devices.machineDoor.computerName,
       door: devices.machineDoor,
+      linkConfig: () => {
+        const config = loadConfig();
+        return { secret: resolveInboxLinkSecret(config) ?? null, peers: resolveInboxLinks(config) };
+      },
       windowPort: () => port,
       // The window's own address (start-time, as the canonical redirect reads it): its configured *.localhost name counts.
       windowHost: () => (baseUrl ? new URL(baseUrl).hostname : null),

@@ -29,7 +29,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSy
 import { join } from "node:path";
 import { checkInboxThreadName, inboxId, isInboxId } from "@plannotator/core/inbox-types";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
-import { parseTransportSpec, type InboxTransportSpec } from "./inbox-transport";
+import { parseTransportSpec, type InboxTransportEndpoint, type InboxTransportSpec } from "./inbox-transport";
 
 export const INBOX_MACHINES_FILE = "machines.json";
 
@@ -46,6 +46,8 @@ export interface InboxLinkRecord {
   linked_at: string;
   /** Made, and what waits here for its agents was not gone over since (`onLinked`): kept, so a restart in between still does it. */
   made?: true;
+  /** The config `inboxLinks` peer name that declared this link, when it was auto-created/updated from config. */
+  declared?: string;
 }
 
 interface MachinesFile {
@@ -149,14 +151,19 @@ export interface InboxLinkOffer {
   tailnet: string | null;
   /** The door's LAN address (`host:port`), when the machine listens beyond loopback. */
   lan: string | null;
+  /** More ordered endpoints (alias addresses) carried as repeated `alt` params. */
+  alternates?: InboxTransportEndpoint[];
   secret: string | null;
   code: string | null;
 }
 
-export function buildLinkOffer(offer: { id: string; name: string; tailnet: string | null; lan?: string | null; secret: string; code: string | null }): string {
+export function buildLinkOffer(offer: { id: string; name: string; tailnet: string | null; lan?: string | null; alternates?: InboxTransportEndpoint[]; secret: string; code: string | null }): string {
   const params = [`v=1`, `id=${offer.id}`, `name=${encodeURIComponent(offer.name)}`];
   if (offer.tailnet) params.push(`tailnet=${encodeURIComponent(offer.tailnet)}`);
   if (offer.lan) params.push(`lan=${encodeURIComponent(offer.lan)}`);
+  for (const alternate of offer.alternates ?? []) {
+    if (alternate.kind === "lan" || alternate.kind === "tailnet") params.push(`alt=${encodeURIComponent(`${alternate.kind}|${alternate.url}`)}`);
+  }
   // An introduction's code has no six digits (its secret only).
   params.push(`secret=${offer.secret}`, ...(offer.code ? [`code=${offer.code}`] : []));
   return `plannotator://link?${params.join("&")}`;
@@ -175,11 +182,22 @@ export function parseLinkOffer(text: string): InboxLinkOffer | null {
   const id = url.searchParams.get("id");
   const name = url.searchParams.get("name");
   const checked = name === null ? null : checkInboxThreadName(name);
+  const alternates: InboxTransportEndpoint[] = [];
+  for (const raw of url.searchParams.getAll("alt")) {
+    const split = raw.indexOf("|");
+    if (split <= 0) continue;
+    const kind = raw.slice(0, split);
+    const value = raw.slice(split + 1);
+    if ((kind === "lan" || kind === "tailnet") && URL.canParse(value) && !alternates.some((a) => a.kind === kind && a.url === value)) {
+      alternates.push({ kind, url: value } as InboxTransportEndpoint);
+    }
+  }
   return {
     id: isInboxId("ibx", id) ? id : null,
     name: checked && checked.ok ? checked.name : null,
     tailnet: url.searchParams.get("tailnet") || null,
     lan: url.searchParams.get("lan") || null,
+    ...(alternates.length > 0 ? { alternates } : {}),
     secret: url.searchParams.get("secret") || null,
     code: url.searchParams.get("code") || null,
   };

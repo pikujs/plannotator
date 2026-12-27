@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { resolveInboxLanAddress, resolveInboxListen, isLoopbackInboxListen } from "./config";
+import { resolveInboxLanAddress, resolveInboxListen, resolveInboxLinkSecret, resolveInboxLinks, isLoopbackInboxListen } from "./config";
 
 describe("Inbox listen and LAN address settings", () => {
   test("defaults to loopback, and accepts 0.0.0.0 or a LAN IP; invalid values fall back", () => {
@@ -11,6 +11,13 @@ describe("Inbox listen and LAN address settings", () => {
     expect(isLoopbackInboxListen("localhost")).toBe(true);
     expect(isLoopbackInboxListen("0.0.0.0")).toBe(false);
     expect(isLoopbackInboxListen("192.168.88.4")).toBe(false);
+  });
+
+  test("declarative link secret and peer map", () => {
+    expect(resolveInboxLinkSecret({}, {})).toBeUndefined();
+    expect(resolveInboxLinkSecret({ inboxLinkSecret: " s " }, {})).toBe("s");
+    expect(resolveInboxLinkSecret({ inboxLinkSecret: "s" }, { PLANNOTATOR_INBOX_LINK_SECRET: "env" })).toBe("env");
+    expect(resolveInboxLinks({ inboxLinks: { alpha: ["192.168.88.4:19433", " "], bad: "x" as never, beta: ["10.0.0.2:19433"] }, })).toEqual({ alpha: ["192.168.88.4:19433"], beta: ["10.0.0.2:19433"] });
   });
 
   test("the advertised LAN host comes from env, else config, else undefined", () => {

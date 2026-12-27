@@ -873,6 +873,8 @@ export interface TailnetState {
 }
 
 export interface InboxDevicesContext {
+  /** Tests / callers: the computer name this Inbox reports (default `computerName()`, i.e. PLANNOTATOR_MACHINE_NAME or host). */
+  computerName?: () => string;
   dataDir: string;
   serverSession: string;
   /** This run's loopback port. */
@@ -907,6 +909,8 @@ export interface InboxDevicesContext {
   removed?: (deviceId: string) => void;
   /** Phones on (PLANNOTATOR_INBOX_PHONES): the whole phone surface. Off: the door serves linked machines only. Default true. */
   phones?: boolean;
+  /** Shared secret for declarative machine links (`config.inboxLinkSecret`); empty/absent: cluster pairing off. */
+  inboxLinkSecret?: string;
   /** Linked machines (inbox-machines.ts): the two door routes only a machine calls. Bound after both exist. */
   machines?: () => InboxDoorMachines | null;
   /** A door write's note (`DoorRoute.note`), once its write applied: the device that sent it, the note as sent, the write. */
@@ -1197,7 +1201,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
   let name: string | null = null;
   const tailnet: TailnetState = { on: false, address: null, error: null };
 
-  const computer = () => ({ name: (name ??= computerName()) });
+  const computer = () => ({ name: context.computerName ? context.computerName() : (name ??= computerName()) });
   const addresses = () => {
     const wifi = lan.state();
     return { tailnet: tailnet.address, lan: wifi.address, fingerprint: wifi.address ? wifi.fingerprint : null };
@@ -1364,9 +1368,22 @@ export function createInboxDevices(context: InboxDevicesContext) {
     const secret = typeof body.secret === "string" && body.secret ? body.secret : null;
     const accountToken = typeof body.account_token === "string" && body.account_token && body.account_token.length <= 8192 ? body.account_token : null;
     const code = typeof body.code === "string" && body.code ? body.code : null;
+    const clusterSecret = typeof body.cluster_secret === "string" && body.cluster_secret ? body.cluster_secret : null;
     if (platform.name === MACHINE_PLATFORM) {
-      // Machines link over the tailnet only: never by a code, or at all, over the Wi-Fi.
-      if (via === "wifi") return refuse(403, "machine_not_accepted_here", "Machines link over the tailnet, not the Wi-Fi.");
+      // Machines link over the tailnet/trusted LAN, never by a code or at all over the Wi-Fi.
+      if (via === "wifi") return refuse(403, "machine_not_accepted_here", "Machines link over the tailnet or trusted LAN, not the Wi-Fi.");
+      // Declarative links (config `inboxLinkSecret`): a matching shared secret pairs a machine without an offer code.
+      if (clusterSecret) {
+        if (!context.inboxLinkSecret || !sameSecret(clusterSecret, context.inboxLinkSecret)) {
+          return refuse(401, "pairing_secret_wrong", "That cluster link secret is not this Inbox's.");
+        }
+        const token = `tok_${randomBytes(32).toString("base64url")}`;
+        const at = now().toISOString();
+        const device = devices.add({ id: inboxId("dev"), name: byName.name, platform: MACHINE_PLATFORM, token, secret: randomBytes(24).toString("base64url"), at });
+        devices.setCarriage(device.id, false, at);
+        if (here) pairedHere.add(device.id);
+        return json({ device: publicDevice(devices.get(device.id) ?? device), token, computer: computer() }, 201);
+      }
       if (!secret && !code) throw new InboxError("validation_error", "secret or code: one is required.", { field: "secret" });
       return redeemMachine(byName.name, secret, code, here);
     }
@@ -1794,7 +1811,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
    * 404 it always got, Origin header or not.
    */
   const answersWithPhonesOff = (req: Request, route: string, via: PairingVia, token: string | null, device: InboxDevice | null): boolean => {
-    if (route === "pair" && req.method === "POST") return openMachineOffers().length > 0;
+    if (route === "pair" && req.method === "POST") return openMachineOffers().length > 0 || !!context.inboxLinkSecret;
     if (device) return device.platform === MACHINE_PLATFORM;
     return token !== null && (via === "tailnet" || devices.list().some((d) => d.platform === MACHINE_PLATFORM));
   };
@@ -2555,6 +2572,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
     },
     tailnetAddress: () => tailnet.address,
     lanAddress: () => context.lanAddress?.() ?? null,
+    clusterSecret: () => context.inboxLinkSecret ?? null,
     /** `tailscale status --json`, without blocking (the same reader as the door's own looks): this computer and its tailnet's. */
     tailnetStatus: () => readTailscale(["status", "--json"], TAILSCALE_CLI_TIMEOUT_MS),
     /** Why the door is not published, while it should be (a port held, Tailscale stopped), in the window's words. */

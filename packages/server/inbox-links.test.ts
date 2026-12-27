@@ -92,6 +92,9 @@ describe("the pairing link", () => {
     expect(offer).toEqual({ id: OTHER, name: "Mac mini", tailnet: "mini.tail1234.ts.net:8443", lan: null, secret: "s3cr3t", code: "123456" });
     const lanOffer = parseLinkOffer(`plannotator://link?v=1&id=${OTHER}&name=Mac%20mini&lan=192.168.88.4%3A19433&secret=s3cr3t&code=123456`);
     expect(lanOffer).toEqual({ id: OTHER, name: "Mac mini", tailnet: null, lan: "192.168.88.4:19433", secret: "s3cr3t", code: "123456" });
+    const alt = parseLinkOffer(`plannotator://link?v=1&id=${OTHER}&name=Mac%20mini&lan=192.168.88.4%3A19433&alt=lan%7Chttp%3A%2F%2F192.168.88.4%3A19433&alt=tailnet%7Chttps%3A%2F%2Fmini.tail93116.ts.net%3A8443&secret=s3cr3t&code=123456`);
+    expect(alt?.alternates).toEqual([{ kind: "lan", url: "http://192.168.88.4:19433" }, { kind: "tailnet", url: "https://mini.tail93116.ts.net:8443" }]);
+    expect(parseLinkOffer(`plannotator://link?v=1&alt=lan%7Cnot-a-url&secret=x`)?.alternates).toBeUndefined();
     expect(parseLinkOffer("plannotator://pair?v=1&secret=x")).toBeNull();
     expect(parseLinkOffer("plannotator://link?v=2&secret=x")).toBeNull();
     expect(parseLinkOffer("https://example.com/link?v=1")).toBeNull();

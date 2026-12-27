@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { checkLanAddress, isLanAddressHost, lanTransport } from "./inbox-transport-lan";
-import { parseTransportSpec } from "./inbox-transport";
+import { openTransport, parseTransportSpec } from "./inbox-transport";
 
 describe("LAN transport addresses", () => {
   test("accepts private IPv4/IPv6 and local hostnames over http, and rejects public hosts or paths", () => {
@@ -22,7 +22,32 @@ describe("LAN transport addresses", () => {
     expect(checkLanAddress("http://127.0.0.1:19433", { PLANNOTATOR_TEST_SANDBOX: "1" })).toBe("http://127.0.0.1:19433");
   });
 
+  test("a lan spec's aliases are tried when the primary cannot be reached", async () => {
+    const dead = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
+    const deadPort = dead.port as number;
+    dead.stop(true);
+    const live = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json({ ok: true }) });
+    try {
+      const transport = openTransport({
+        kind: "lan",
+        url: `http://127.0.0.1:${deadPort}`,
+        aliases: [{ kind: "lan", url: `http://127.0.0.1:${live.port}` }],
+      });
+      const answer = await transport.request("health", "", { method: "GET", headers: {}, signal: AbortSignal.timeout(5000) });
+      expect(answer.status).toBe(200);
+      expect(await answer.json()).toEqual({ ok: true });
+      expect(transport.describe()).toBe(`127.0.0.1:${live.port}`);
+    } finally {
+      live.stop(true);
+    }
+  });
+
   test("a kept lan spec parses", () => {
+    expect(parseTransportSpec({ kind: "lan", url: "http://192.168.88.4:19433", aliases: [{ kind: "lan", url: "http://192.168.88.5:19433" }, { kind: "lan", url: "http://8.8.8.8:1" }] }, "kept")).toEqual({
+      kind: "lan",
+      url: "http://192.168.88.4:19433",
+      aliases: [{ kind: "lan", url: "http://192.168.88.5:19433" }],
+    });
     expect(parseTransportSpec({ kind: "lan", url: "http://192.168.88.4:19433" }, "kept")).toEqual({ kind: "lan", url: "http://192.168.88.4:19433" });
     expect(parseTransportSpec({ kind: "lan", url: "http://8.8.8.8:19433" }, "kept")).toBeNull();
   });
